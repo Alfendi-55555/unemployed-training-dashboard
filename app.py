@@ -12,6 +12,8 @@
 """
 from pathlib import Path
 
+import re
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -25,6 +27,8 @@ ACC, NAT = "실업자계좌제", "국가기간전략산업직종훈련"
 COURSES = [ACC, NAT]
 SHORT = {ACC: "계좌제", NAT: "국기훈련"}
 COLOR = {ACC: "#2a78d6", NAT: "#eb6834"}          # 범주 슬롯 1·2 (색약 검증 통과)
+SYMBOL = {ACC: "circle", NAT: "square"}            # 색 없이도(흑백 인쇄·색약) 과정을 구분하도록 점 모양도 다르게
+GLYPH = {ACC: "●", NAT: "■"}                        # 글자 범례용 같은 모양
 GREY, INK, INK2, GRID = "#8a8985", "#1f1f1e", "#52514e", "#e6e6e3"
 OTHER_GREYS = ["#5f5e5a", "#8a8985", "#aeaca5", "#c9c7c0", "#dcdad4"]
 REST_COLOR = "#eeede9"
@@ -93,9 +97,25 @@ def share_txt(p):
     return "<0.1%" if 0 < p < 0.05 else f"{p:.1f}%"
 
 
+def trend_noun(diff_pp):
+    """결론·정의 문장용 명사형: '줄어듦/늘어남/거의 같음'."""
+    return {"줄었다": "줄어듦", "늘었다": "늘어남"}.get(trend_word(diff_pp), "거의 같음")
+
+
 def trend_word(diff_pp):
     """%p 차이 → '줄었다/늘었다'. 소수 첫째 자리로 같아 보이는 차이(0.05%p 미만)는 '거의 같았다'."""
     return "거의 같았다" if abs(diff_pp) < 0.05 else ("줄었다" if diff_pp < 0 else "늘었다")
+
+
+def q_label(q, name):
+    """구역 머리의 작은 라벨 (예: 'Q3 · 검증'). 질문 흐름 내비게이션과 번호를 맞춘다."""
+    st.markdown(f"<div style='font-size:13px;font-weight:700;color:{COLOR[NAT]};letter-spacing:.04em;"
+                f"margin-bottom:-12px'>{q} · {name}</div>", unsafe_allow_html=True)
+
+
+def next_q(text, anchor):
+    """구역 끝의 '다음 질문' 연결 링크 — 화면만 보는 사람도 이야기 흐름을 따라가도록."""
+    st.markdown(f"[→ {text}](#{anchor})")
 
 
 def keco_note(detail="", label="직종코드 개편(2023→2024) 구간 포함"):
@@ -164,6 +184,9 @@ sel = st.sidebar.selectbox(
          "2018·2025 직종코드의 같은 중분류를 하나로 묶어 표시합니다(신구연계표 기준 중분류 체계 동일). "
          "다만 세부 구성과 값은 달라 연도별 선은 개편 지점에서 잇지 않습니다.")
 st.sidebar.caption(f"기준 연도: **{y1}년** · 항목 옆 ⓘ에 마우스를 올리면 설명")
+st.sidebar.markdown(f"<div style='font-size:13px;line-height:1.9;margin-top:8px'><b>범례</b><br>"
+                    f"<span style='color:{COLOR[ACC]}'>{GLYPH[ACC]}</span> 계좌제 &nbsp; "
+                    f"<span style='color:{COLOR[NAT]}'>{GLYPH[NAT]}</span> 국기훈련</div>", unsafe_allow_html=True)
 years = list(range(y0, y1 + 1))
 period = f"{y0}~{y1}년" if y0 < y1 else f"{y1}년"          # 제목에 쓰는 기간 (사이드바 범위를 따름)
 trend_lbl = f"{period} 추이" if y0 < y1 else period          # 한 해만 고르면 '추이'를 빼고 연도만
@@ -178,33 +201,69 @@ answer = (f"**답: {'그렇다' if yes else '이 기간에는 그렇지 않다'}
           f"수료율 {gC[y1] * 100:+.1f}%p, 취업률 {gN[y1] * 100:+.1f}%p.")
 if len(years) > 1:
     answer += (f" 다만 취업 우위는 **{gN[y0] * 100:.1f}%p({y0}) → {gN[y1] * 100:.1f}%p({y1})로 "
-               f"{trend_word(gN[y1] * 100 - gN[y0] * 100)}**.")
+               f"{trend_noun(gN[y1] * 100 - gN[y0] * 100)}**.")
 st.markdown(answer)
 
-h1, h2 = st.columns([4, 1], vertical_alignment="center")
-h1.caption("수료율 = 수료 ÷ 실시 · 취업률 = 수료 후 6개월 내 취업 ÷ 수료 · 연도 = 훈련이 끝난 해  \n"
+# 두 과정의 정의는 Q0 구역이 맡고, 여기에는 지표 정의와 출처만 한 줄로 둔다
+st.caption("수료율 = 수료 ÷ 실시 · 취업률 = 수료 후 6개월 내 취업 ÷ 수료 · 연도 = 훈련이 끝난 해 · "
+           "여러 해를 합하거나 평균내지 않음  \n"
            "출처: 한국고용정보원 고용행정통계(원자료: HRD-Net) — 실업자훈련 수료율·취업률현황(년)·실시현황(월) · 2026-11-24 조회")
-with h2.popover("📖 정의 자세히"):
-    st.markdown(f"<span style='color:{COLOR[ACC]};font-weight:700'>● 실업자계좌제 (계좌제)</span>", unsafe_allow_html=True)
-    st.markdown("고용행정통계에서 **'내일배움카드' 과정**으로 분류되는 실업자훈련(통계 표기: 실업자계좌제). "
-                "국기훈련 지정 직종에 해당하지 않는 **일반 과정**으로, 사무·서비스·IT·디자인 등 분야가 넓다.")
-    st.markdown(f"<span style='color:{COLOR[NAT]};font-weight:700'>● 국가기간전략산업직종훈련 (국기훈련)</span>",
-                unsafe_allow_html=True)
-    st.markdown("국가 기간·전략산업 등 인력 양성이 필요해 **고용노동부가 별도로 지정한 훈련직종**"
-                "(국민내일배움카드 운영규정 별표 1)의 실업자훈련 과정.")
-    st.markdown("**지표 정의** (연도 = 훈련이 끝난 해)\n"
-                "- **수료율** = 수료인원 ÷ 실시인원\n"
-                "- **취업률** = 수료 후 6개월 이내 취업인원 ÷ 수료인원\n"
-                "- 연도별 값만 비교하며 여러 해를 합하거나 평균내지 않음")
-    st.caption("두 과정 모두 실제 수강 신청은 국민내일배움카드로 하며, 차이는 지정 직종 과정인지 여부입니다. "
-               "이 통계의 실업자훈련은 두 과정으로만 구성되고 두 과정의 합이 총계와 같습니다.")
 
 tab_main, tab_app = st.tabs(["📈 과정별 성과 분석", "📎 부록: 훈련 실시 현황 · 직종코드"])
 
 # ================================================================== 4. 탭 1 — 과정별 성과 분석
 with tab_main:
+    # -------------------------------------------------------------- 질문 흐름 내비게이션 (앵커 링크)
+    flow = [("Q0", "두 과정 차이", "q0"), ("Q1", "답", "q1"), ("Q2", "언제", "q2"), ("Q3", "착시인가", "q3"),
+            ("Q4", "왜", "q4"), ("Q5", "쏠림", "q5"), ("", "결론", "end")]
+    pills = " <span style='color:#b4b2a9'>→</span> ".join(
+        f"<a href='#{a}' target='_self' style='text-decoration:none;color:{INK};display:inline-block;padding:6px 12px;"
+        f"margin:3px 0;border:1px solid #d0d5db;border-radius:999px;font-size:14px'>"
+        f"<b style='color:{COLOR[NAT]}'>{q}</b> {t}</a>" for q, t, a in flow)
+    st.markdown(f"<div style='line-height:2.4'>{pills}</div>", unsafe_allow_html=True)
+
+    # -------------------------------------------------------------- Q0 두 과정은 무엇이 다른가
+    # 발표에서 받은 질문(두 과정의 차이)을 화면만으로 답할 수 있게, 데이터로 계산한 비교를 맨 앞에 둔다.
+    q_label("Q0", "배경")
+    st.subheader("두 과정은 무엇이 다른가", anchor="q0")
+    st.markdown("둘 다 국민내일배움카드로 신청하는 실업자훈련이며, 두 과정의 합이 실업자훈련 전체. "
+                "차이는 **고용노동부 지정 직종인지** 여부.")
+    yr_n = monthly[monthly.year == y1].groupby("course").trainees.sum()
+    about = {ACC: ("실업자계좌제 (국민내일배움카드 일반 과정)", "지정 직종이 아닌 일반 직종의 훈련. 사무·돌봄·음식·디자인 등 분야가 넓음."),
+             NAT: ("국가기간·전략산업직종훈련", "인력이 부족하거나 수요가 예상되는 직종으로 고용노동부가 지정한 직종의 훈련.")}
+    qc = st.columns(2)
+    for col, c in zip(qc, COURSES):
+        n_jobs = rates[(rates.level == "직종") & (rates.course == c)].dropna(subset=["employment_rate"]).job_key.nunique()
+        topj = (monthly[(monthly.year == y1) & (monthly.course == c)].groupby("job_key").trainees.sum()
+                .sort_values(ascending=False))
+        topj = (topj / topj.sum() * 100).head(3)
+        bars = "".join(
+            f"<div style='display:flex;align-items:center;gap:10px;font-size:13px;margin:4px 0'>"
+            f"<div style='width:150px'>{short_job(name_of[k])}</div>"
+            f"<div style='flex:1;height:10px;background:#f0f1f3;border-radius:5px'>"
+            f"<div style='height:10px;border-radius:5px;background:{COLOR[c]};width:{v / topj.iloc[0] * 100:.0f}%'></div></div>"
+            f"<div style='width:48px;text-align:right'>{v:.1f}%</div></div>" for k, v in topj.items())
+        with col, st.container(border=True):
+            st.markdown(f"<div style='font-size:20px;font-weight:800;color:{COLOR[c]}'>{SHORT[c]}</div>"
+                        f"<div style='font-size:13px;color:{INK2}'>{about[c][0]}</div>", unsafe_allow_html=True)
+            st.markdown(about[c][1])
+            m1, m2 = st.columns(2)
+            m1.metric(f"{y1}년 훈련 시작 인원", f"{yr_n.get(c, 0):,.0f}명")
+            m1.caption(f"실업자훈련의 {yr_n.get(c, 0) / yr_n.sum() * 100:.0f}%")
+            m2.metric("과정이 있는 직종", f"{n_jobs}개")
+            m2.caption("중분류 기준")
+            # 국기훈련 쪽 1위 직종은 Q5에서 5년 흐름을 다루므로, 여기서는 한 해 값만 보여 주고 복선으로 연결
+            hint = (f"<div style='font-size:12px;margin-top:6px'><a href='#q5' target='_self'>"
+                    f"→ 이 쏠림이 매년 이어졌는지는 Q5에서</a></div>" if c == NAT and len(years) > 1 else "")
+            st.markdown(f"<div style='font-size:12px;color:{INK2};margin-top:4px'>많이 듣는 직종 ({y1})</div>{bars}{hint}",
+                        unsafe_allow_html=True)
+    st.caption("훈련 시작 인원은 연인원(같은 사람이 여러 과정을 들으면 중복 산정)입니다.")
+    next_q("그럼 국기훈련은 정말 덜 수료하고 더 취업할까? (Q1)", "q1")
+
     # -------------------------------------------------------------- ① 요약 카드
-    st.subheader(f"{y1}년 한눈에 보기")
+    st.divider()
+    q_label("Q1", "답")
+    st.subheader(f"{y1}년 한눈에 보기", anchor="q1")
     # 증감 기준: 사이드바 범위의 시작 연도(한 해만 고르면 직전 연도) — 추이·결론과 같은 기간을 말하도록
     prev = y0 if y0 < y1 else (y1 - 1 if (y1 - 1) in totals.index else None)
     kc = st.columns(3)
@@ -216,7 +275,7 @@ with tab_main:
 
     for col, c in zip(kc, COURSES):
         with col, st.container(border=True):
-            st.markdown(f"<span style='color:{COLOR[c]};font-weight:700'>● {SHORT[c]}</span>", unsafe_allow_html=True)
+            st.markdown(f"<span style='color:{COLOR[c]};font-weight:700'>{GLYPH[c]} {SHORT[c]}</span>", unsafe_allow_html=True)
             m1, m2 = st.columns(2)
             for mc, (lab, mt) in zip((m1, m2), [("수료율", "completion_rate"), ("취업률", "employment_rate")]):
                 v = totals.loc[y1, (mt, c)]
@@ -242,18 +301,17 @@ with tab_main:
     st.caption(f"▲▼ = {prev}년 대비 증감 · 차이 카드 아래 작은 글씨 = {prev}년 값" if prev else "증감 표시 없음")
 
     # -------------------------------------------------------------- ② 추이
-    # 구역마다 같은 틀: 제목(질문) → 답 상자(사실 1~2개) → 위젯 → 차트 → 캡션 한 줄(읽는 법)
-    st.divider()
+    # 구역마다 같은 틀: 라벨 → 제목(질문) → 답 한 문장 → 위젯 → 차트 → 캡션 한 줄 → 다음 질문 링크
     st.subheader(f"덜 수료하고 더 취업하나 — {trend_lbl}")
     emp = totals["employment_rate"] * 100
     gapC = (totals["completion_rate"][NAT] - totals["completion_rate"][ACC]).loc[y0:y1] * 100
     gapE = (emp[NAT] - emp[ACC]).loc[y0:y1]
     if len(years) > 1:
-        st.info(f"수료율은 매년 국기훈련이 {abs(gapC).min():.1f}~{abs(gapC).max():.1f}%p 낮다. "
-                f"취업률은 국기훈련이 높지만, 격차가 **{gapE[y0]:.1f}%p({y0}) → {gapE[y1]:.1f}%p({y1})로 "
-                f"{trend_word(gapE[y1] - gapE[y0])}**.")
+        st.markdown(f"수료율은 매년 국기훈련이 {abs(gapC).min():.1f}~{abs(gapC).max():.1f}%p 낮다. "
+                    f"취업률은 국기훈련이 높지만, 차이가 **{gapE[y0]:.1f}%p({y0}) → {gapE[y1]:.1f}%p({y1})로 "
+                    f"{trend_word(gapE[y1] - gapE[y0])}**.")
     else:
-        st.info(f"{y1}년 국기훈련은 계좌제보다 수료율 {gapC[y1]:+.1f}%p, 취업률 {gapE[y1]:+.1f}%p.")
+        st.markdown(f"{y1}년 국기훈련은 계좌제보다 수료율 {gapC[y1]:+.1f}%p, 취업률 {gapE[y1]:+.1f}%p.")
     y_from_zero = st.toggle("y축을 0%부터 표시", value=False)
     fig = make_subplots(rows=1, cols=2, subplot_titles=("<b>수료율</b>", "<b>취업률</b>"),
                         horizontal_spacing=0.08, shared_yaxes=y_from_zero)
@@ -263,7 +321,8 @@ with tab_main:
             ends = {s.index[0], s.index[-1]}
             fig.add_scatter(
                 x=s.index, y=s.values, mode="lines+markers+text", name=SHORT[c], legendgroup=c, showlegend=ci == 1,
-                line=dict(color=COLOR[c], width=2.5), marker=dict(size=9, line=dict(color="white", width=1.5)),
+                line=dict(color=COLOR[c], width=2.5),
+                marker=dict(size=9, symbol=SYMBOL[c], line=dict(color="white", width=1.5)),
                 text=[f"{y_:.1f}%" if x_ in ends else "" for x_, y_ in s.items()], textposition="top center",
                 fill="tonexty" if c == NAT and len(years) > 1 else None, fillcolor="rgba(138,137,133,0.12)",
                 hovertemplate=f"{SHORT[c]} %{{x}}년: %{{y:.1f}}%<extra></extra>", row=1, col=ci)
@@ -280,6 +339,10 @@ with tab_main:
     st.plotly_chart(fig, config=PLOTLY_CONFIG)
     if not y_from_zero:
         st.caption("y축이 0%에서 시작하지 않아 차이가 확대되어 보임(토글로 전환)")
+    if len(years) > 1:
+        next_q("취업률 차이는 언제 줄었을까? (Q2)", "q2")
+    else:
+        next_q("원래 취업이 잘 되는 직종에 몰려서 생긴 착시는 아닐까? (Q3)", "q3")
 
     # 취업률 격차 분해: 격차 변화 = 국기훈련 변화 - 계좌제 변화 (해마다)
     stages = []                                  # (연도, 국기 변화, 계좌 변화, 격차 변화, 주된 원인) — 결론에서도 사용
@@ -293,10 +356,19 @@ with tab_main:
         dN, dA = emp[NAT][y1] - emp[NAT][y0], emp[ACC][y1] - emp[ACC][y0]
         nat_main = abs(dN) >= abs(dA)
         verb = {"줄었다": "줄었나", "늘었다": "늘었나"}.get(trend_word(dN - dA), "변했나")   # 필터에 따라 방향이 바뀜
-        st.markdown(f"##### 격차는 언제, 왜 {verb} — 연도별 분해")
-        big = [f"{y}년 격차 {g:+.1f}%p({who})" for y, sN, sA, g, who in stages if abs(g) >= 1]
-        st.info(f"{y0}→{y1}년 격차 변화 {dN - dA:+.1f}%p = 국기훈련 {dN:+.1f}%p − 계좌제 {dA:+.1f}%p. "
-                f"해마다 보면 **{', '.join(big) if big else '1%p 넘게 움직인 해 없음'}**.")
+        st.divider()
+        q_label("Q2", "언제")
+        st.subheader(f"격차는 언제, 왜 {verb} — 연도별 분해", anchor="q2")
+        st.markdown(f"{y0}→{y1}년 격차 변화 **{dN - dA:+.1f}%p** = 국기훈련 {dN:+.1f}%p − 계좌제 {dA:+.1f}%p.")
+        # 해마다 한 칸씩: 1%p 넘게 움직인 해는 원인 쪽 색(국기 하락 = 연주황, 계좌제 = 연파랑)으로 칠한다
+        sc = st.columns(len(stages))
+        for col, (y, sN, sA, g, who) in zip(sc, stages):
+            tint = ("#fdf0ea" if who.startswith("국기") else "#edf4fc") if abs(g) >= 1 else "#ffffff"
+            col.markdown(f"<div style='border:1px solid #e6e8eb;border-radius:12px;padding:14px;background:{tint}'>"
+                         f"<div style='font-size:13px;color:{INK2}'>{y}년</div>"
+                         f"<div style='font-size:22px;font-weight:700'>{g:+.1f}%p</div>"
+                         f"<div style='font-size:13px;color:{INK2}'>{who} {(sN if who.startswith('국기') else sA):+.1f}%p</div>"
+                         f"</div>", unsafe_allow_html=True)
         with st.expander("연도별 격차 변화 표로 보기"):
             st.dataframe(pd.DataFrame(
                 [{"연도": f"{y - 1}→{y}", "국기훈련 변화(%p)": round(sN, 1), "계좌제 변화(%p)": round(sA, 1),
@@ -308,16 +380,18 @@ with tab_main:
         else:
             st.warning("이 기간 격차 변화는 **주로 계좌제의 변화** 때문입니다. 아래 '직종별 분해'는 국기훈련 쪽만 본 것이라 "
                        "이 기간 격차 변화의 주된 원인을 설명하지 않습니다.")
+        next_q("원래 취업이 잘 되는 직종에 몰려서 생긴 착시는 아닐까? (Q3)", "q3")
 
     # -------------------------------------------------------------- ③ 같은 직종 비교
     st.divider()
+    q_label("Q3", "검증")
     title3, lead3 = st.empty(), st.empty()      # 제목·설명은 지표 선택 뒤에 채운다
     s1, s2 = st.columns([1, 2])
     with s1:
         metric_label = st.radio("비교 지표", list(METRICS), horizontal=True)
     metric = METRICS[metric_label]
     title3.subheader("같은 직종이어도 더 취업하나 — 직종별 비교" if metric_label == "취업률" else
-                     "같은 직종이어도 덜 수료하나 — 직종별 비교")
+                     "같은 직종이어도 덜 수료하나 — 직종별 비교", anchor="q3")
     with s2:
         min_n = st.slider("두 과정 모두 이 인원 이상인 직종만 (해당 연도 전국 훈련 시작 인원)", 0, 1000, 50, step=10)
     code = code_of(y1)
@@ -339,7 +413,7 @@ with tab_main:
                         line=dict(color=GREY, width=2), opacity=0.5, hoverinfo="skip", showlegend=False)
         for c in COURSES:
             fig.add_scatter(x=d[c] * 100, y=ylab, mode="markers", name=SHORT[c],
-                            marker=dict(size=12, color=COLOR[c], line=dict(color="white", width=1.5)),
+                            marker=dict(size=12, symbol=SYMBOL[c], color=COLOR[c], line=dict(color="white", width=1.5)),
                             customdata=[[f"{x_:,}"] for x_ in d[f"n_{c}"].astype(int)],
                             hovertemplate=f"<b>%{{y}}</b><br>{SHORT[c]} {metric_label} %{{x:.1f}}%"
                                           "<br>훈련 시작 인원 %{customdata[0]}명<extra></extra>")
@@ -358,8 +432,8 @@ with tab_main:
         st.plotly_chart(fig, config=PLOTLY_CONFIG)
         win, win_all = int((d["diff"] > 0).sum()), int((full["diff"] > 0).sum())
         # 답 상자 (제목 바로 아래 자리에 채움)
-        lead3.info(f"직종 구성 탓인지 보려고 **같은 직종끼리** 비교하면, {len(d)}개 직종 중 **{win}개**에서 "
-                   f"국기훈련 {metric_label}이 더 높다 (차이 중앙값 {d['diff'].median() * 100:+.1f}%p).")
+        lead3.markdown(f"직종 구성 탓인지 보려고 **같은 직종끼리** 비교하면, {len(d)}개 직종 중 **{win}개**에서 "
+                       f"국기훈련 {metric_label}이 더 높다 (차이 중앙값 {d['diff'].median() * 100:+.1f}%p).")
         hidden = full[~full.index.isin(d.index)]
         note = ""
         if len(hidden):
@@ -375,12 +449,14 @@ with tab_main:
                 "차이(%p)": (d["diff"] * 100).round(1),
                 "계좌제 인원": d[f"n_{ACC}"].astype(int), "국기 인원": d[f"n_{NAT}"].astype(int)}).iloc[::-1],
                 hide_index=True)
+    next_q("직종 착시가 아니라면, 국기훈련 취업률은 왜 떨어졌을까? (Q4)", "q4")
 
     # -------------------------------------------------------------- ④ 변화의 출처
     # 격차 변화의 주된 원인인 '국기훈련 취업률'에 고정 (위 정보 상자의 격차 분해가 이유)
     dc, metric, metric_label = NAT, "employment_rate", "취업률"
     st.divider()
-    st.subheader("국기훈련 취업률은 왜 변했나 — 직종별 분해")
+    q_label("Q4", "이유")
+    st.subheader("국기훈련 취업률은 왜 변했나 — 직종별 분해", anchor="q4")
     # 같은 직종코드 안의 '연속 연도' 구간만 선택지로 (연도 범위 안)
     consec = [p for p in pairs_for(dc, metric) if p[1] - p[0] == 1 and y0 <= p[0] and p[1] <= y1]
     skipped = [f"{y}→{y + 1}" for y in range(y0, y1)
@@ -410,8 +486,8 @@ with tab_main:
         totN = (totals.loc[y1, (metric, dc)] - totals.loc[y0, (metric, dc)]) * 100
         link = (f" 이 구간이 {y0}→{y1}년 전체 변화({totN:+.1f}%p)의 약 {official * 100 / totN * 100:.0f}%다."
                 if (pa, pb) != (y0, y1) and abs(totN) >= 1 and 0 < official * 100 / totN <= 1 else "")
-        st.info(f"{pa}→{pb}년 국기훈련 취업률 **{official * 100:+.1f}%p** — {main_txt} "
-                f"{len(v)}개 직종 중 {down}개에서 떨어졌다.{link}")
+        st.markdown(f"{pa}→{pb}년 국기훈련 취업률 **{official * 100:+.1f}%p** — {main_txt} "
+                    f"{len(v)}개 직종 중 {down}개에서 떨어졌다.{link}")
         if abs(official) < 0.01:                  # 전체 변화가 1%p 미만이면 분해 결과가 쉽게 흔들림
             st.caption(f"이 구간은 전체 변화가 {official * 100:+.2f}%p로 1%p 미만이라, 직종별 기여는 작은 차이에도 "
                        "순위·비중이 크게 달라질 수 있습니다.")
@@ -506,6 +582,7 @@ with tab_main:
                 f"{pb}년 {metric_label}": v[pb].map(lambda x: pct(x, 2)),
                 "변화(%p)": (v.delta * 100).round(2),
                 "기여(%p)": (v.contrib * 100).round(3)}), hide_index=True)
+    next_q("이 직종 하나가 왜 이렇게 클까? (Q5)", "q5")
 
     # -------------------------------------------------------------- ⑤ 직종 구성
     comp = (monthly[(monthly.course == dc) & monthly.year.between(y0, y1)]
@@ -515,8 +592,9 @@ with tab_main:
     focus = sel if (sel != ALL_JOBS and sel in comp.columns) else order[0]
     missing_sel = sel != ALL_JOBS and focus != sel  # 고른 직종이 국기훈련 인원에 없으면 1위 직종으로 대신 보여 줌
     st.divider()
+    q_label("Q5", "근거")
     st.subheader("그 쏠림은 계속되나 — 국기훈련 직종 구성" if focus == order[0] else
-                 f"{name_of[focus]} 비중은 어떻게 변했나 — 국기훈련 직종 구성")
+                 f"{name_of[focus]} 비중은 어떻게 변했나 — 국기훈련 직종 구성", anchor="q5")
     # 답: 직종코드 체계별로 나눠서 (개편 앞뒤 값은 직접 비교하지 않음)
     eras = []
     for era, ys in (("2018 코드", [y for y in share.index if y < SWITCH]), ("2025 코드", [y for y in share.index if y >= SWITCH])):
@@ -524,8 +602,11 @@ with tab_main:
             eras.append(f"{era} {share_txt(share.loc[ys[0], focus] * 100)}({ys[0]})"
                         + (f" → {share_txt(share.loc[ys[-1], focus] * 100)}({ys[-1]})" if len(ys) > 1 else ""))
     low = share[focus].min() * 100
-    st.info(f"국기훈련 시작 인원 중 **{name_of[focus]}** 비중: {' / '.join(eras)}."
-            + (f" 모든 해에 **{share_txt(low)} 이상**을 차지한다." if focus == order[0] and len(share) > 1 else ""))
+    # Q0에서 한 해 값으로 먼저 보여 준 쏠림을 여기서 회수 (1위 직종을 볼 때만, 여러 해일 때만)
+    recall = (f"Q0에서 본 쏠림({y1}년 {share_txt(share.loc[y1, focus] * 100)})은 {period} 내내였나? "
+              if focus == order[0] and len(share) > 1 and y1 in share.index else "")
+    st.markdown(recall + f"국기훈련 시작 인원 중 **{name_of[focus]}** 비중: {' / '.join(eras)}."
+                + (f" 모든 해에 **{share_txt(low)} 이상**을 차지한다." if focus == order[0] and len(share) > 1 else ""))
     if missing_sel:
         st.caption(f"선택한 직종({name_of[sel]})은 "
                    + ("국기훈련 지정 직종이 아니라" if sel not in nat_keys else "이 기간 국기훈련 시작 인원이 없어")
@@ -562,37 +643,44 @@ with tab_main:
                       yaxis=dict(categoryorder="array", categoryarray=rows, autorange="reversed", title=None))
     st.plotly_chart(fig, config=PLOTLY_CONFIG)
     st.caption("그 해 국기훈련 시작 인원(연인원) 기준 · 인원 상위 4개 외는 '기타'")
+    next_q("정리하면? (결론)", "end")
 
     # -------------------------------------------------------------- ⑥ 결론 + 한계 요약
     st.divider()
-    st.subheader("결론")
+    st.subheader("결론 — Q0~Q5 정리", anchor="end")
     emp_full = (rates[(rates.level == "직종") & (rates.year == y1) & (rates.code == code)]
                 .pivot_table(index="job", columns="course", values="employment_rate").reindex(columns=COURSES).dropna())
     emp_win = int((emp_full[NAT] > emp_full[ACC]).sum())
     bp = biggest_change_pair(NAT, "employment_rate", y0, y1)
-    lines = [f"**직종 구성 탓만은 아니다:** 같은 직종끼리 비교해도 {len(emp_full)}개 중 {emp_win}개 직종에서 "
-             f"국기훈련 취업률이 더 높다({y1}년)."]
+    lines = [f"**직종 구성 탓만은 아님:** 같은 직종끼리 비교해도 {len(emp_full)}개 중 {emp_win}개 직종에서 "
+             f"국기훈련 취업률이 더 높음({y1}년)."]
     if len(years) > 1:
         big_stages = [f"{y}년 격차 {g:+.1f}%p({who})"
                       for y, sN, sA, g, who in stages if abs(g) >= 1]          # 격차가 1%p 이상 움직인 해만
         lines.append(f"**우위가 {'줄어든' if gN[y1] < gN[y0] else '달라진'} 과정:** "
                      + (f"{', '.join(big_stages)}." if big_stages else "해마다 1%p 미만의 작은 변화."))
     if len(years) > 1 and not nat_main:          # 이 기간 격차 변화의 주된 원인이 계좌제인 경우
-        lines.append(f"**변화의 출처:** 이 기간 격차 변화는 주로 계좌제 취업률 변화({dA:+.1f}%p) 때문이다. "
-                     f"국기훈련 취업률은 {dN:+.1f}%p 변했다.")
+        lines.append(f"**변화의 출처:** 이 기간 격차 변화는 주로 계좌제 취업률 변화({dA:+.1f}%p) 때문. "
+                     f"국기훈련 취업률 변화는 {dN:+.1f}%p.")
     elif bp:
         vb, ob = decompose(NAT, "employment_rate", *bp)
         tb = vb.contrib.abs().idxmax()
         lines.append(f"**변화의 출처:** 국기훈련 취업률이 가장 크게 변한 {bp[0]}→{bp[1]}년({ob * 100:+.1f}%p)의 기여 중 "
-                     f"{short_job(tb)}이 {vb.contrib[tb] * 100:+.1f}%p로 가장 크다(시작 인원 기준 추정). 이 직종은 국기훈련 시작 인원의 "
-                     f"{pct(vb.w[tb], 0)}({bp[0]}년)를 차지한다.")
-    # 제목 질문에 대한 한 줄 답(머리말에서 만든 answer) + 근거 항목, 한 상자에
-    st.success(answer + "\n\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(lines)))
-    st.markdown("**한계**\n"
-                "- 취업률 격차는 과정의 '효과'가 아니다. 같은 직종 안에서도 과정 내용·훈련생 특성(지원 동기 등)이 다를 수 있다.\n"
-                "- 2025년 직종분류(KECO) 개편으로 직종 단위 값은 같은 코드 체계 안에서만 비교했다.\n"
-                "- 직종별 기여는 공개되지 않은 실제 가중치 대신 훈련 시작 인원 비중으로 근사했다.\n\n"
-                "자세한 출처·기준·한계는 맨 아래 상자에 있습니다.")
+                     f"{short_job(tb)}이 {vb.contrib[tb] * 100:+.1f}%p로 가장 큼(시작 인원 기준 추정). 이 직종이 국기훈련 시작 인원의 "
+                     f"{pct(vb.w[tb], 0)}({bp[0]}년) 차지.")
+    # 제목 질문에 대한 한 줄 답(머리말에서 만든 answer) + 근거 항목, 어두운 상자 하나에
+    bold = lambda s: re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)          # 마크다운 굵게 → HTML
+    items = "".join(f"<li style='margin:6px 0'>{bold(t)}</li>" for t in lines)
+    st.markdown(f"<div style='background:#1f2328;color:#ffffff;border-radius:16px;padding:28px 32px'>"
+                f"<div style='font-size:19px;line-height:1.6'>{bold(answer)}</div>"
+                f"<ol style='margin:14px 0 0;padding-left:20px;font-size:15px;line-height:1.6;color:#d7dbe0'>{items}</ol>"
+                f"</div>", unsafe_allow_html=True)
+    st.write("")
+    with st.expander("한계 요약"):
+        st.markdown("- 취업률 격차는 과정의 '효과'가 아님. 같은 직종 안에서도 과정 내용·훈련생 특성(지원 동기 등)이 다를 수 있음.\n"
+                    "- 2025년 직종분류(KECO) 개편으로 직종 단위 값은 같은 코드 체계 안에서만 비교.\n"
+                    "- 직종별 기여는 공개되지 않은 실제 가중치 대신 훈련 시작 인원 비중으로 근사.\n\n"
+                    "자세한 출처·기준·한계는 맨 아래 '데이터 출처 · 집계 기준 · 한계'에 있습니다.")
 
     # -------------------------------------------------------------- ⑦ 직종 하나 자세히 보기 (접이식)
     with st.expander("직종 하나 자세히 보기 — 추이와 코드 개편"):
@@ -612,7 +700,8 @@ with tab_main:
         for ci, mt in enumerate(["completion_rate", "employment_rate"], start=1):
             vals = []
             for c in COURSES:
-                for cd, dash, sym in (("2018", "dash", "circle-open"), ("2025", "solid", "circle")):
+                # 모양 = 과정(원/네모), 속 빈/찬 = 직종코드(2018/2025)
+                for cd, dash, sym in (("2018", "dash", f"{SYMBOL[c]}-open"), ("2025", "solid", SYMBOL[c])):
                     s = jd[(jd.course == c) & (jd.code == cd)].set_index("year")[mt].dropna().sort_index() * 100
                     if s.empty:
                         continue
@@ -755,7 +844,7 @@ with tab_app:
         for c in ac:
             fig.add_scatter(x=full_m.index[in_rng], y=full_m[c][in_rng], mode="lines+markers", name=SHORT[c],
                             legendgroup=c,                      # 같은 과정의 월별·평균 선을 범례 한 번 클릭으로 함께 숨김
-                            line=dict(color=COLOR[c], width=2), marker=dict(size=4),
+                            line=dict(color=COLOR[c], width=2), marker=dict(size=5, symbol=SYMBOL[c]),
                             opacity=0.45 if show_roll else 1.0,
                             hovertemplate=f"{SHORT[c]} %{{x|%Y년 %m월}}: %{{y:,.0f}}명<extra></extra>")
             if show_roll:
